@@ -504,7 +504,18 @@ async def execute_query(
     
     This tool executes queries on the 1C:Enterprise database using the 1C query language.
     Results are returned as JSON or TOON format.
-    
+
+    IMPORTANT — an empty result ([0] rows) does NOT mean your filter syntax is wrong.
+    It usually means there is genuinely no matching data. Before rewriting a filter that
+    returned zero rows, run a rough aggregate query WITHOUT that filter to check whether
+    the underlying data exists at all:
+        ВЫБРАТЬ СУММА(Об.Количество) КАК Итого, КОЛИЧЕСТВО(*) КАК Строк
+        ИЗ РегистрНакопления.Остатки.Обороты(,,,) КАК Об
+        ГДЕ Об.Номенклатура = &Номенклатура
+    If that also returns 0/NULL, the data really is absent (e.g. остаток нулевой) — stop
+    tweaking filter syntax and look elsewhere (right ССЫЛКА, right period, right register).
+    If it returns non-zero, the ORIGINAL filter (not the register/table) was wrong.
+
     Args:
         ctx: MCP Context (injected automatically)
         query: The query text in 1C query language (e.g., "ВЫБРАТЬ * ИЗ Справочник.Номенклатура")
