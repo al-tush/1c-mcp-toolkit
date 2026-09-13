@@ -27,8 +27,9 @@ from pydantic import Field, ValidationError
 from .command_queue import channel_command_queue
 from .config import settings
 from .anonymizer import AnonymizerRegistry
-from .response_formatter import format_tool_result, is_toon_available
+from .response_formatter import format_response, format_tool_result, is_toon_available
 from .error_enrichment import MetadataSlice, enrich_platform_error, resolve_field_lookup_target
+from .metadata_fuzzy import find_similar_metadata_names
 from .tools import (
     ExecuteQueryParams,
     validate_execute_query_params,
@@ -879,8 +880,64 @@ async def get_metadata(
     params_dict = validated.model_dump(exclude_none=True)
 
     result = await _execute_1c_command("get_metadata", params_dict, channel=channel)
-    
+
+    if (
+        result.get("success")
+        and result.get("count") == 0
+        and validated.name_mask
+        and not validated.filter
+    ):
+        result = await _attach_metadata_suggestions(result, validated, channel)
+
     return result
+
+
+async def _attach_metadata_suggestions(
+    result: Dict[str, Any],
+    validated: "GetMetadataParams",
+    channel: str,
+) -> Dict[str, Any]:
+    """
+    On an empty name_mask search, fetch the full candidate list for the same
+    meta_type/extension and add a fuzzy-matched 'suggestions' field.
+
+    Additive only: never replaces the (already empty) 'data', never touches
+    truncated/has_more/etc. Best effort — any failure returns `result`
+    unchanged.
+    """
+    fallback_params = {
+        key: value
+        for key, value in validated.model_dump(exclude_none=True).items()
+        if key not in ("name_mask", "offset", "limit")
+    }
+    fallback_params["limit"] = 1000
+
+    try:
+        fallback_result = await _execute_1c_command(
+            "get_metadata", fallback_params, channel=channel, raw=True
+        )
+    except Exception:
+        logger.debug("get_metadata fuzzy fallback fetch failed", exc_info=True)
+        return result
+
+    if not fallback_result.get("success"):
+        return result
+
+    candidates = fallback_result.get("data")
+    if not isinstance(candidates, list):
+        return result
+
+    suggestions = find_similar_metadata_names(validated.name_mask, candidates)
+    if not suggestions:
+        return result
+
+    enriched = dict(result)
+    enriched["suggestions"] = (
+        format_response(suggestions, settings.response_format)
+        if settings.response_format == "toon"
+        else suggestions
+    )
+    return enriched
 
 
 @mcp.tool()
