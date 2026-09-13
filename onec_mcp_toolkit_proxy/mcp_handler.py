@@ -628,6 +628,16 @@ async def execute_code(ctx: Context, code: str, execution_context: Literal["serv
     - Do NOT declare procedures/functions (`Процедура/Функция`) inside the snippet.
     - Do NOT use `Возврат` (Return). Instead assign a value to `Результат`.
 
+    Known recipe — serializing СхемаКомпоновкиДанных / any XDTO-compatible object to XML:
+    Do NOT use `Новый ФабрикаXDTO(...)` or `Новый СериализаторXDTO(...)` — both are
+    system singletons, not constructible types, and instantiating them fails. Use the
+    global `СериализаторXDTO` directly instead:
+        ЗаписьXML = Новый ЗаписьXML;
+        ЗаписьXML.УстановитьСтроку();
+        СериализаторXDTO.ЗаписатьXML(ЗаписьXML, Объект); // Объект: СхемаКомпоновкиДанных or any XDTO-compatible value
+        Результат = ЗаписьXML.Закрыть();
+    (Verified against a live base: executes without error on the first attempt.)
+
     WARNING: Some dangerous operations are blocked for safety reasons.
 
     Args:
