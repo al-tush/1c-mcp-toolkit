@@ -28,6 +28,7 @@ from .command_queue import channel_command_queue
 from .config import settings
 from .anonymizer import AnonymizerRegistry
 from .response_formatter import format_tool_result, is_toon_available
+from .error_enrichment import MetadataSlice, enrich_platform_error, resolve_field_lookup_target
 from .tools import (
     ExecuteQueryParams,
     validate_execute_query_params,
@@ -299,7 +300,13 @@ mcp = FastMCP(
 )
 
 
-async def _execute_1c_command(tool: str, params: Dict[str, Any], channel: str = "default", timeout: Optional[float] = None) -> Dict[str, Any]:
+async def _execute_1c_command(
+    tool: str,
+    params: Dict[str, Any],
+    channel: str = "default",
+    timeout: Optional[float] = None,
+    raw: bool = False,
+) -> Dict[str, Any]:
     """
     Execute a command on the 1C client and wait for the result.
 
@@ -308,6 +315,9 @@ async def _execute_1c_command(tool: str, params: Dict[str, Any], channel: str = 
         params: Parameters for the tool
         channel: Channel ID for routing the command
         timeout: Override timeout in seconds (uses settings.timeout if None)
+        raw: Skip response_format (TOON/JSON) conversion of 'data' and return
+             it as the structured value 1C sent (for internal follow-up calls
+             that need to inspect fields, not just display them).
 
     Returns:
         Result from 1C processing
@@ -377,6 +387,9 @@ async def _execute_1c_command(tool: str, params: Dict[str, Any], channel: str = 
         elif _do_anon and tool == "execute_query" and requested_schema and isinstance(result, dict):
             result = _strip_internal_execute_query_schema_fields(result)
 
+        if raw:
+            return result
+
         # Format result based on configuration (Requirement 2.1, 2.2, 5.1, 5.2, 5.3)
         return format_tool_result(result, settings.response_format)
     except asyncio.TimeoutError:
@@ -421,6 +434,60 @@ def _get_channel_from_context(ctx: Context) -> str:
     except Exception:
         pass
     return channel
+
+
+def _names_from_metadata_section(data: Dict[str, Any], section: str) -> List[str]:
+    items = data.get(section) if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    return [item.get("Имя") for item in items if isinstance(item, dict) and item.get("Имя")]
+
+
+async def _fetch_metadata_slice(full_name: str, channel: str) -> Optional[MetadataSlice]:
+    """Fetch real resource/dimension/attribute names for a metadata object, for fuzzy hints."""
+    try:
+        result = await _execute_1c_command("get_metadata", {"filter": full_name}, channel=channel, raw=True)
+    except Exception:
+        logger.debug(f"Metadata lookup for error enrichment failed for '{full_name}'", exc_info=True)
+        return None
+    if not result.get("success"):
+        return None
+    data = result.get("data")
+    if not isinstance(data, dict):
+        return None
+    return MetadataSlice(
+        resources=_names_from_metadata_section(data, "Ресурсы"),
+        dimensions=_names_from_metadata_section(data, "Измерения"),
+        attributes=_names_from_metadata_section(data, "Реквизиты"),
+    )
+
+
+async def _enrich_execute_error(result: Dict[str, Any], source_text: str, channel: str) -> Dict[str, Any]:
+    """
+    Append a fuzzy-matched hint to execute_query/execute_code platform errors.
+
+    Only touches the 'error' text — never the success/data contract. Best
+    effort: any failure while enriching falls back to the original result.
+    """
+    if result.get("success") is not False or not isinstance(result.get("error"), str):
+        return result
+
+    error_text = result["error"]
+    try:
+        lookup_target = resolve_field_lookup_target(error_text, source_text)
+        metadata_slice = await _fetch_metadata_slice(lookup_target, channel) if lookup_target else None
+        enriched_error = enrich_platform_error(
+            error_text,
+            source_text,
+            metadata_lookup=(lambda _name, _slice=metadata_slice: _slice) if metadata_slice else None,
+        )
+    except Exception:
+        logger.debug("Error enrichment failed, returning original error", exc_info=True)
+        return result
+
+    if enriched_error == error_text:
+        return result
+    return {**result, "error": enriched_error}
 
 
 @mcp.tool()
@@ -528,7 +595,9 @@ async def execute_query(
         "limit": validated.limit,
         "include_schema": validated.include_schema
     }, channel=channel)
-    
+
+    result = await _enrich_execute_error(result, validated.query, channel)
+
     return result
 
 
@@ -621,7 +690,9 @@ async def execute_code(ctx: Context, code: str, execution_context: Literal["serv
             "code": validated.code,
             "execution_context": validated.execution_context,
         }, channel=channel)
-    
+
+    result = await _enrich_execute_error(result, validated.code, channel)
+
     return result
 
 
