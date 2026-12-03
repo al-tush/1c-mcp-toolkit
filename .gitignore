@@ -87,6 +87,7 @@ native_components/MCPHttpTransport/include/httplib.h
 # Build artifacts
 #build/
 build_x86/
+build_macos/
 dist/
 
 # IDE
