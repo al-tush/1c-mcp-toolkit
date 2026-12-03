@@ -234,7 +234,7 @@ PATTERNS = [
     # Bank account: 20 digits starting with 3 or 4 (MVP heuristic).
     ("ACC",      re.compile(r"^[34]\d{19}$")),
     # SWIFT/BIC: 8 or 11 chars
-    ("SWIFT",    re.compile(r"^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$", re.I)),
+    ("SWIFT",    re.compile(r"^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$")),
     # IBAN: 15–34 chars total
     ("IBAN",     re.compile(r"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$", re.I)),
     # FIO: three capitalized words
@@ -329,7 +329,7 @@ SEARCH_PATTERNS = [
     # Bank account: 20 digits starting with 3 or 4 (MVP heuristic).
     ("ACC",      re.compile(r"\b[34]\d{19}\b")),
     # SWIFT/BIC: 8 or 11 chars
-    ("SWIFT",    re.compile(r"\b[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?\b", re.I)),
+    ("SWIFT",    re.compile(r"\b[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?\b")),
     # IBAN: 15–34 chars total
     ("IBAN",     re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b", re.I)),
     # FIO: three capitalized words
